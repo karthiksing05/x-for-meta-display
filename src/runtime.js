@@ -142,7 +142,7 @@ export function xgRuntime(ITEM, CSS) {
     const imgs = [...root.querySelectorAll('img')];
     await Promise.race([
       Promise.all(imgs.map((i) => (i.complete ? null : i.decode().catch(() => null)))),
-      sleep(1500),
+      sleep(800),
     ]);
   }
 
@@ -167,9 +167,13 @@ export function xgRuntime(ITEM, CSS) {
   async function capture(id) {
     let el = find(id);
     if (!el) return null;
-    window.scrollBy(0, el.getBoundingClientRect().top);
-    await sleep(150);
-    el = find(id) || el;
+    const top = el.getBoundingClientRect().top;
+    if (Math.abs(top) > 0.5) {
+      window.scrollBy(0, top);
+      // Two animation frames: enough for x.com to lay out after scrolling.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      el = find(id) || el;
+    }
     await waitImages(el);
     hideOverlays(el);
     const r = el.getBoundingClientRect();

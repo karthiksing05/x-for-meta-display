@@ -10,6 +10,10 @@ glasses-friendly view on top of the page: it captures the post you're on as an
 image and sends it to the glasses. Swipes on the band go back to that Chrome
 window as "next post", "open thread" and so on.
 
+While you read, the server also captures the next and previous posts and
+pushes them to the glasses, so swiping between posts shows the next one
+instantly instead of waiting on the network.
+
 ```
  Your computer                                           Glasses (web app)
  ┌───────────────────────────────────────┐   WebSocket   ┌────────────────────┐

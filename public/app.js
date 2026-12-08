@@ -54,6 +54,12 @@
   let mediaIndex = 0;
   let hudTimer = 0;
 
+  // Prefetched frames: the server pushes the next/previous items while you read,
+  // so swiping can show them instantly.
+  const cache = new Map(); // id -> frame (for the current page)
+  const links = new Map(); // id -> { 1: nextId, -1: prevId }
+  const CACHE_MAX = 12;
+
   // ---- connection ----------------------------------------------------------
 
   function connect() {
@@ -63,21 +69,26 @@
     }
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws?k=${encodeURIComponent(key)}`);
+    ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       retry = 0;
       pending = 0;
       setBusy();
     };
     ws.onmessage = (e) => {
-      pending = Math.max(0, pending - 1);
-      setBusy();
       let msg;
       try {
-        msg = JSON.parse(e.data);
+        msg = typeof e.data === 'string' ? JSON.parse(e.data) : decodeFrame(e.data);
       } catch {
         return;
       }
-      if (msg.type === 'frame') showFrame(msg);
+      if (msg.reply) {
+        pending = Math.max(0, pending - 1);
+        setBusy();
+      }
+      if (msg.type === 'frame' && msg.neighbor) storeNeighbor(msg);
+      else if (msg.type === 'frame') showFrame(remember(msg));
+      else if (msg.type === 'link') link(msg.of, msg.dir, msg.id);
       else if (msg.type === 'status') showStatus(msg);
     };
     ws.onclose = () => {
@@ -100,6 +111,66 @@
 
   function setBusy() {
     busy.classList.toggle('on', pending > 0);
+  }
+
+  // [4-byte header length][JSON header][JPEG bytes]
+  function decodeFrame(buf) {
+    const len = new DataView(buf).getUint32(0);
+    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
+    head.image = URL.createObjectURL(new Blob([new Uint8Array(buf, 4 + len)], { type: 'image/jpeg' }));
+    return head;
+  }
+
+  // ---- frame cache -------------------------------------------------------------
+
+  function remember(f) {
+    if (frame && f.page !== frame.page) {
+      // A different page: its items and order are unrelated to the old ones.
+      for (const c of cache.values()) if (c !== frame) URL.revokeObjectURL(c.image);
+      cache.clear();
+      links.clear();
+    }
+    const old = cache.get(f.id);
+    if (old && old !== f && old !== frame) URL.revokeObjectURL(old.image);
+    cache.delete(f.id);
+    cache.set(f.id, f);
+    while (cache.size > CACHE_MAX) {
+      const [id, c] = cache.entries().next().value;
+      cache.delete(id);
+      if (c !== frame) URL.revokeObjectURL(c.image);
+    }
+    return f;
+  }
+
+  function link(of, dir, id) {
+    if (!links.has(of)) links.set(of, {});
+    if (!links.has(id)) links.set(id, {});
+    links.get(of)[dir] = id;
+    links.get(id)[-dir] = of;
+  }
+
+  function storeNeighbor(f) {
+    if (!frame || f.page !== frame.page) {
+      URL.revokeObjectURL(f.image);
+      return;
+    }
+    remember(f);
+    link(f.neighbor.of, f.neighbor.dir, f.id);
+    const im = new Image(); // decode now so showing it later is instant
+    im.src = f.image;
+    im.decode?.().catch(() => {});
+  }
+
+  // Show the next/previous item straight from the cache, then tell the server.
+  function stepInstant(dir) {
+    const id = frame && links.get(frame.id)?.[dir];
+    const f = id && cache.get(id);
+    if (!f || pending > 0) return false;
+    const from = frame.id;
+    showFrame(f);
+    link(from, dir, f.id);
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'goto', id: f.id }));
+    return true;
   }
 
   // ---- history (the glasses' Back gesture) -------------------------------------
@@ -229,7 +300,7 @@
     if (offset < max - 4) {
       offset = Math.min(offset + PAN, max);
       applyOffset();
-    } else {
+    } else if (!stepInstant(1)) {
       send('next');
     }
   }
@@ -238,7 +309,7 @@
     if (offset > 0) {
       offset = Math.max(0, offset - PAN);
       applyOffset();
-    } else {
+    } else if (!stepInstant(-1)) {
       send('prev');
     }
   }

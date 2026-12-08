@@ -46,7 +46,7 @@ export const config = {
   viewportWidth: num(env.VIEWPORT_WIDTH, 400),
   viewportHeight: num(env.VIEWPORT_HEIGHT, 1100),
   scale: num(env.SCALE, 1.5),
-  jpegQuality: num(env.JPEG_QUALITY, 80),
+  jpegQuality: num(env.JPEG_QUALITY, 70),
   startUrl: env.START_URL || 'https://x.com/home',
   // Expand every truncated post ("Show more") automatically.
   autoExpand: bool(env.AUTO_EXPAND, false),

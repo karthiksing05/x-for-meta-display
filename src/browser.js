@@ -59,16 +59,35 @@ function placeName(href, feed) {
 export class XBrowser {
   constructor() {
     this.queue = Promise.resolve();
+    this.waiting = 0; // user actions queued or running (prefetch yields to them)
     this.current = null; // id of the item on screen, or TOP
     this.stack = []; // item ids to return to, one per page we navigated into
     this.feed = 'for_you';
+    this.cache = new Map(); // item id -> frame, for the page in cachePage
+    this.cachePage = '';
   }
 
   // Run actions one at a time: there is only one real browser tab.
   run(fn) {
-    const p = this.queue.then(fn);
+    this.waiting++;
+    const p = this.queue.then(fn).finally(() => this.waiting--);
     this.queue = p.catch(() => {});
     return p;
+  }
+
+  // Background work (prefetch): runs only when no user action is waiting.
+  idle(fn) {
+    const p = this.queue.then(() => (this.waiting > 0 ? null : fn()));
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
+  cacheFor(url = this.page.url()) {
+    if (url !== this.cachePage) {
+      this.cache.clear();
+      this.cachePage = url;
+    }
+    return this.cache;
   }
 
   async start() {
@@ -219,6 +238,8 @@ export class XBrowser {
       else next = [...items].reverse().find((p) => p.bottom <= 2);
       if (next) {
         this.current = next.id;
+        const cached = this.cacheFor().get(next.id);
+        if (cached) return { ...cached, depth: this.stack.length };
         return this.capture();
       }
       // Nothing loaded in that direction yet: scroll so x.com loads more.
@@ -268,10 +289,6 @@ export class XBrowser {
     return this.capture();
   }
 
-  async autoExpand() {
-    if (!config.autoExpand || !this.current || this.current === TOP) return;
-    if (await this.page.evaluate((id) => window.__xg.expand(id), this.current)) await this.page.waitForTimeout(600);
-  }
 
   async toggle(kind) {
     const sel = kind === 'like' ? '[data-testid="like"], [data-testid="unlike"]' : '[data-testid="bookmark"], [data-testid="removeBookmark"]';
@@ -282,12 +299,47 @@ export class XBrowser {
     return this.capture();
   }
 
+  // The glasses already showed a prefetched item: just make it current.
+  async goto(id) {
+    const items = await this.items();
+    this.current = String(id);
+    if (items.some((p) => p.id === this.current)) return { type: 'ack', id: this.current };
+    return this.capture();
+  }
+
+  // The items before and after the current one that are already loaded.
+  async neighbors() {
+    if (!this.current || this.current === TOP) return [];
+    const items = await this.items();
+    const i = items.findIndex((p) => p.id === this.current);
+    if (i < 0) return [];
+    return [
+      [1, items[i + 1]?.id],
+      [-1, items[i - 1]?.id],
+    ].filter(([, id]) => id);
+  }
+
+  // Capture the neighbors of the current item ahead of time.
+  // Returns [{ dir, of, frame }] for frames not captured before.
+  async prefetch() {
+    const of = this.current;
+    const out = [];
+    for (const [dir, id] of await this.neighbors()) {
+      if (this.waiting > 0 || this.current !== of) break;
+      const cache = this.cacheFor();
+      if (cache.has(id)) {
+        out.push({ dir, of, frame: cache.get(id), cached: true });
+        continue;
+      }
+      const frame = await this.captureItem(id);
+      if (frame?.type === 'frame') out.push({ dir, of, frame });
+    }
+    return out;
+  }
+
   async capture() {
     const where = placeName(this.page.url(), this.feed);
-    let info;
-    if (this.current === TOP) {
-      info = await this.page.evaluate(() => window.__xg.captureHeader());
-    } else {
+    if (this.current !== TOP) {
       const items = await this.items();
       if (!items.some((p) => p.id === this.current)) {
         this.current = (items.find((p) => p.bottom > 40) ?? items[0])?.id ?? null;
@@ -296,23 +348,37 @@ export class XBrowser {
         if (await this.loginRequired()) return { type: 'status', state: 'login_required' };
         return { type: 'status', state: 'error', message: `Nothing to show in ${where}.`, depth: this.stack.length };
       }
-      await this.autoExpand();
-      info = await this.page.evaluate((id) => window.__xg.capture(id), this.current);
+    }
+    return this.captureItem(this.current);
+  }
+
+  async captureItem(id) {
+    const where = placeName(this.page.url(), this.feed);
+    let info;
+    if (id === TOP) {
+      info = await this.page.evaluate(() => window.__xg.captureHeader());
+    } else {
+      if (config.autoExpand && (await this.page.evaluate((i) => window.__xg.expand(i), id))) {
+        await this.page.waitForTimeout(600);
+      }
+      info = await this.page.evaluate((i) => window.__xg.capture(i), id);
     }
     if (!info) return { type: 'status', state: 'error', message: 'Lost track of the post. Try Refresh.' };
     const { box } = info;
-    // fullPage + page coordinates lets the capture run past the bottom of the window.
+    // Most items fit in the window: a plain viewport screenshot is much faster.
+    // Taller ones need fullPage, with page coordinates, to run past the bottom.
+    const fits = box.y + box.height <= config.viewportHeight;
     const jpeg = await this.page.screenshot({
       type: 'jpeg',
       quality: config.jpegQuality,
-      fullPage: true,
-      clip: { x: box.x, y: info.pageY, width: box.width, height: box.height },
+      ...(fits ? { clip: box } : { fullPage: true, clip: { x: box.x, y: info.pageY, width: box.width, height: box.height } }),
     });
     const s = config.scale;
-    return {
+    const frame = {
       type: 'frame',
-      id: this.current,
-      image: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+      id,
+      page: this.page.url(),
+      jpeg,
       width: Math.round(box.width * s),
       height: Math.round(box.height * s),
       // Target rectangles in image pixels, for drawing highlights.
@@ -325,5 +391,7 @@ export class XBrowser {
       where,
       depth: this.stack.length,
     };
+    if (id !== TOP) this.cacheFor().set(id, frame);
+    return frame;
   }
 }

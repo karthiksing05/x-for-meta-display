@@ -55,18 +55,65 @@ const ACTIONS = {
   refresh: (b) => b.home(),
   feed: (b, msg) => b.switchFeed(msg.feed),
   frame: (b) => b.capture(),
+  goto: (b, msg) => b.goto(msg.id),
 };
+
+// Frames go out as one binary message: [4-byte header length][JSON header][JPEG bytes].
+// Binary avoids base64's 33% overhead on the slow link to the glasses.
+function encode(msg, extra = {}) {
+  if (msg.type !== 'frame') return JSON.stringify({ ...msg, ...extra });
+  const { jpeg, ...rest } = msg;
+  const head = Buffer.from(JSON.stringify({ ...rest, ...extra }));
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(head.length);
+  return Buffer.concat([len, head, jpeg]);
+}
 
 export async function startServer() {
   const browser = new XBrowser();
   const clients = new Set();
   let last = { type: 'status', state: 'loading', message: 'Starting browser…' };
+  let sent = new WeakSet(); // frames already sent to the glasses (by object identity)
+  let sentPage = '';
 
-  const broadcast = (msg) => {
-    last = msg;
-    const data = JSON.stringify(msg);
+  const send = (data) => {
     for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(data);
   };
+
+  // A reply to a user action (the glasses count these to show the busy dot).
+  const reply = (msg) => {
+    last = msg.type === 'ack' ? browser.cacheFor().get(msg.id) || last : msg;
+    if (msg.type === 'frame') markSent(msg);
+    // goto is fire-and-forget on the glasses (they already show the item), so its ack isn't a reply.
+    send(encode(msg, msg.type === 'ack' ? {} : { reply: true }));
+    if (msg.type === 'frame' || msg.type === 'ack') schedulePrefetch();
+  };
+
+  function markSent(frame) {
+    if (frame.page !== sentPage) {
+      sent = new WeakSet();
+      sentPage = frame.page;
+    }
+    sent.add(frame);
+  }
+
+  // While you read, capture the next and previous items and push them to the
+  // glasses, so swiping can show them instantly.
+  function schedulePrefetch() {
+    browser
+      .idle(() => browser.prefetch())
+      .then((list) => {
+        for (const { dir, of, frame } of list || []) {
+          if (frame.page === sentPage && sent.has(frame)) {
+            send(JSON.stringify({ type: 'link', of, dir, id: frame.id }));
+          } else {
+            markSent(frame);
+            send(encode(frame, { neighbor: { of, dir } }));
+          }
+        }
+      })
+      .catch((err) => console.error('[prefetch]', err.message.split('\n')[0]));
+  }
 
   const server = http.createServer(serveStatic);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
@@ -83,7 +130,9 @@ export async function startServer() {
 
   wss.on('connection', (ws) => {
     clients.add(ws);
-    ws.send(JSON.stringify(last));
+    sent = new WeakSet(); // a new connection has nothing cached
+    ws.send(encode(last));
+    if (last.type === 'frame') schedulePrefetch();
     ws.on('close', () => clients.delete(ws));
     ws.on('message', (raw) => {
       let msg;
@@ -96,10 +145,10 @@ export async function startServer() {
       if (!action) return;
       browser
         .run(() => action(browser, msg))
-        .then(broadcast)
+        .then(reply)
         .catch((err) => {
           console.error(`[${msg.type}]`, err.message);
-          broadcast({ type: 'status', state: 'error', message: err.message.split('\n')[0] });
+          reply({ type: 'status', state: 'error', message: err.message.split('\n')[0] });
         });
     });
   });
@@ -112,11 +161,11 @@ export async function startServer() {
   browser
     .run(() => browser.home())
     .then((msg) => {
-      broadcast(msg);
+      reply(msg);
       if (msg.state === 'login_required') console.warn('Not logged in to x.com. Stop this and run: npm run login');
       else console.log('Remote browser ready.');
     })
-    .catch((err) => broadcast({ type: 'status', state: 'error', message: err.message.split('\n')[0] }));
+    .catch((err) => reply({ type: 'status', state: 'error', message: err.message.split('\n')[0] }));
 
   const shutdown = async () => {
     server.close();
