@@ -6,6 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import qrcode from 'qrcode-terminal';
 import { config } from './config.js';
 import { startServer } from './server.js';
+import { updateStatus } from './status.js';
 
 function tailscaleHost() {
   try {
@@ -19,6 +20,7 @@ function tailscaleHost() {
 
 function announce(base) {
   const url = `${base}/${config.accessCode}`;
+  updateStatus({ publicUrl: url, tunnel: base.includes('.ts.net') ? 'tailscale' : 'cloudflare' });
   console.log(`\nGlasses URL (keep it private: the last part is your access code):\n\n  ${url}\n`);
   qrcode.generate(url, { small: true });
   console.log('Meta AI app > App Settings > Apps > Web Apps > Connect Web App, then paste the URL.\n');

@@ -48,6 +48,8 @@ export const config = {
   scale: num(env.SCALE, 1.5),
   jpegQuality: num(env.JPEG_QUALITY, 70),
   startUrl: env.START_URL || 'https://x.com/home',
+  // macOS: hide the remote Chrome (like Cmd+H) so nothing is on screen. It keeps working while hidden.
+  hideBrowser: bool(env.HIDE_BROWSER, process.platform === 'darwin'),
   // Expand every truncated post ("Show more") automatically.
   autoExpand: bool(env.AUTO_EXPAND, false),
 };

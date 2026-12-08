@@ -4,3 +4,7 @@ node_modules/
 .profile/
 .access-code
 .DS_Store
+# Status file + logs for the menu bar app (contains your glasses URL).
+.runtime/
+# Built menu bar app
+dist/

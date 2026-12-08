@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { config, ROOT } from './config.js';
 import { XBrowser } from './browser.js';
+import { updateStatus } from './status.js';
+import { browserPid, setAppHidden } from './macos.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const TYPES = {
@@ -82,6 +84,8 @@ export async function startServer() {
 
   // A reply to a user action (the glasses count these to show the busy dot).
   const reply = (msg) => {
+    if (msg.type === 'status' && msg.state === 'login_required') updateStatus({ state: 'login_required', message: '' });
+    else if (msg.type === 'frame') updateStatus({ state: 'ready', message: '' });
     last = msg.type === 'ack' ? browser.cacheFor().get(msg.id) || last : msg;
     if (msg.type === 'frame') markSent(msg);
     // goto is fire-and-forget on the glasses (they already show the item), so its ack isn't a reply.
@@ -156,18 +160,30 @@ export async function startServer() {
   await new Promise((resolve) => server.listen(config.port, resolve));
   const localUrl = `http://localhost:${config.port}/${config.accessCode}`;
   console.log(`Glasses app on ${localUrl}`);
+  updateStatus({ state: 'starting', message: 'Starting browser…', localUrl, publicUrl: null, browserPid: null });
 
   await browser.start();
+  const pid = browserPid();
+  updateStatus({ browserPid: pid, browserHidden: false });
+  if (config.hideBrowser && setAppHidden(pid, true)) {
+    updateStatus({ browserHidden: true });
+    console.log('Remote browser is running hidden (set HIDE_BROWSER=false to see it).');
+  }
   browser
     .run(() => browser.home())
     .then((msg) => {
       reply(msg);
       if (msg.state === 'login_required') console.warn('Not logged in to x.com. Stop this and run: npm run login');
-      else console.log('Remote browser ready.');
+      else if (msg.type === 'frame') console.log('Remote browser ready.');
+      else updateStatus({ state: 'error', message: msg.message || 'Could not load the feed' });
     })
-    .catch((err) => reply({ type: 'status', state: 'error', message: err.message.split('\n')[0] }));
+    .catch((err) => {
+      updateStatus({ state: 'error', message: err.message.split('\n')[0] });
+      reply({ type: 'status', state: 'error', message: err.message.split('\n')[0] });
+    });
 
   const shutdown = async () => {
+    updateStatus({ state: 'stopped', message: '', publicUrl: null });
     server.close();
     await browser.close().catch(() => {});
     process.exit(0);

@@ -61,10 +61,34 @@ can see your feed, so don't share it. The code is generated once and stored
 in `.access-code`. To get a new one, delete that file, or set `ACCESS_CODE`
 in `.env`. The older `/?k=CODE` form still works.
 
-A Chrome window stays open while the server runs. That's the remote browser.
-It can sit behind other windows, but **don't minimize it**, because a
-minimized window stops rendering. (x.com refuses headless Chrome, which is why
-it's a real window.)
+The remote browser is a real Chrome window, because x.com refuses headless
+Chrome. On macOS the server **hides** it (like ⌘H), so nothing shows on
+screen, and it keeps working while hidden. Use the menu bar app's *Show
+Remote Browser* or `HIDE_BROWSER=false` to see it. On other systems it's a
+normal window: it can sit behind other windows, but don't minimize it.
+
+### Menu bar app (macOS)
+
+```bash
+npm run mac-app -- --install   # builds and copies SlopMedia.app to ~/Applications
+open ~/Applications/SlopMedia.app
+```
+
+This adds a glasses icon to the menu bar; there's no Dock icon. The app
+starts the server and tunnel when it opens, and its menu has:
+
+- **Start / Stop** for the server
+- **Copy Glasses URL** and **Show QR Code…** (scan the code with your phone)
+- **Preview in Browser**, to open the glasses view on your Mac
+- **Show / Hide Remote Browser**
+- **Log In to X…**, which stops the server, opens the login window, then restarts the server
+- **Start Server When App Opens** and **Open at Login**
+- **View Log**
+
+The icon turns into a warning triangle if you're logged out or something
+failed. Quitting the app stops everything. The app is built from this
+folder and remembers its location, so rebuild it if you move the repo.
+Building it needs the Xcode Command Line Tools (`xcode-select --install`).
 
 ### Add it to the glasses
 
@@ -155,7 +179,10 @@ src/server.js     static files + WebSocket (input in, frames out), access code c
 src/login.js      opens Chrome with the app profile so you can log in
 src/share.js      server + HTTPS tunnel (Tailscale Funnel or Cloudflare) + QR code
 public/           the glasses web app (600×600, arrow keys + Enter)
-scripts/          icon generator
+src/status.js     .runtime/status.json, read by the menu bar app
+src/macos.js      hide/show the remote Chrome on macOS
+macos/            the menu bar app (one Swift file, no Xcode project)
+scripts/          icon generator, menu bar app build script
 .mcp.json         Meta's Wearables docs MCP server, for AI coding tools
 ```
 
