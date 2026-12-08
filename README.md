@@ -1,4 +1,4 @@
-# Feed Glass: your x.com feed on Meta Ray-Ban Display
+# SlopMedia: your x.com feed on Meta Ray-Ban Display
 
 A self-hosted web app that shows **your own x.com feed** (the real *For you*
 recommendations, or *Following*) on Meta Ray-Ban Display glasses, one post per
@@ -77,19 +77,19 @@ it's a real window.)
 |---|---|
 | Swipe **down** / **up** | Scroll a tall post, then go to the next / previous post |
 | Swipe **right** | **Select mode**: highlight the parts of this post you can open |
-| Swipe **left**, or system Back | Go back to where you were (same post, same place) |
-| **Pinch** (Enter) | Menu: Like, Bookmark, For you / Following, Explore, Search, Bookmarks, Notifications, Refresh |
+| Swipe **left**, or **middle-finger pinch** (system Back) | Go back to where you were (same post, same place) |
+| **Pinch** (Enter) | Menu: Like, Bookmark, Expand post, For you / Following, Explore, Search, Bookmarks, Notifications, Refresh |
 
 **Select mode** puts a glowing outline on one part of the post at a time and
 names it at the bottom of the screen:
 
 | Input | Action |
 |---|---|
-| Swipe **down** / **up** | Move the highlight: Open thread, @author, who reposted it, quoted post, Show more, @mentions and #hashtags, images, link card |
-| **Pinch** or swipe **right** | Open it: a thread, profile (opens on the bio, swipe down for their posts), hashtag, quoted post, or the full-screen image viewer |
-| Swipe **left** | Leave select mode |
+| Swipe **down** / **up** | Move the highlight: Open thread, @author, who reposted it, Expand post, quoted post, @mentions and #hashtags, images, link card |
+| **Pinch** or swipe **right** | Open it: a thread, profile (opens on the bio, swipe down for their posts), hashtag, quoted post, or the full-screen image viewer. **Expand post** shows the full text right where you are |
+| Swipe **left** or middle-finger pinch | Leave select mode |
 
-Everything you open stacks up, and Back unwinds one level at a time. Explore
+A **middle-finger pinch** (the glasses' Back) always closes the menu, select mode, image viewer or search first, without leaving the post. Everything you open stacks up, and Back unwinds one level at a time. Explore
 and Notifications work the same way as the feed: each trend, person or
 notification is one item, and you open it from select mode. Search opens the
 glasses' text composer, so you can dictate or write your search.
@@ -133,6 +133,7 @@ All settings are in `.env`; see [.env.example](.env.example).
 |---|---|
 | Bigger / smaller text on the glasses | `VIEWPORT_WIDTH` and `SCALE` (keep width × scale = 600, e.g. `360` × `1.667`) |
 | Faster over mobile data | Lower `JPEG_QUALITY` |
+| Always show the full text of long posts | `AUTO_EXPAND=true` |
 | Start on a List, Bookmarks or a profile | `START_URL=https://x.com/i/lists/123…` |
 | Hide or restyle parts of x.com | `VIEW_CSS` in [src/runtime.js](src/runtime.js) |
 | Change what select mode highlights | `targets()` in [src/runtime.js](src/runtime.js) |

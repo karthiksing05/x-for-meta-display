@@ -1,22 +1,26 @@
-// Glasses client. Input arrives as ArrowUp/Down/Left/Right + Enter key events
-// (Neural Band / touchpad). Posts arrive as JPEGs from the remote browser,
-// together with the rectangles of the parts you can open.
+// SlopMedia glasses client. Input arrives as ArrowUp/Down/Left/Right + Enter key
+// events (Neural Band / touchpad); the system Back gesture (middle-finger pinch)
+// calls history.back(). Posts arrive as JPEGs from the remote browser, together
+// with the rectangles of the parts you can open.
 //
 // Browsing
 //   Down / Up     scroll a tall post, then next / previous post
 //   Right         select mode: highlight the parts of this post you can open
-//   Left          back to where you were
-//   Enter         menu (like, bookmark, feeds, explore, search, bookmarks...)
+//   Left / Back   back to where you were
+//   Enter         menu (like, bookmark, expand, feeds, explore, search, bookmarks...)
 // Select mode
-//   Down / Up     move the highlight (thread, author, quoted post, images, @mentions, #tags...)
+//   Down / Up     move the highlight (thread, author, expand, quoted post, images, @mentions, #tags...)
 //   Enter/Right   open it
-//   Left          leave select mode
+//   Left / Back   leave select mode
+// Back (middle-finger pinch) always closes the menu, image viewer or search first.
 (() => {
   'use strict';
 
   const SCREEN = 600;
   const PAN = 400;
-  const MAX_HISTORY = 4; // the glasses allow 5 history entries including the first page
+  // The glasses keep at most 5 history entries including the first page:
+  // up to 3 levels (thread, profile...) + 1 for an open overlay.
+  const MAX_LEVELS = 3;
 
   const $ = (id) => document.getElementById(id);
   const sheet = $('sheet');
@@ -48,7 +52,6 @@
   let mode = 'post'; // post | select | menu | media | search
   let sel = 0;
   let mediaIndex = 0;
-  let pushed = 0;
   let hudTimer = 0;
 
   // ---- connection ----------------------------------------------------------
@@ -99,6 +102,71 @@
     busy.classList.toggle('on', pending > 0);
   }
 
+  // ---- history (the glasses' Back gesture) -------------------------------------
+  //
+  // Each level you open (thread, profile, Explore...) is one history entry, kept
+  // in step with the server's back stack (frame.depth). An open overlay (menu,
+  // select mode, image viewer, search) holds one extra entry on top, so Back
+  // closes the overlay instead of leaving the page.
+
+  let levels = 0; // level entries we pushed
+  let overlayEntry = false; // overlay entry pushed
+  let ignorePops = 0; // popstates we caused ourselves
+
+  function syncLevels() {
+    if (!frame || overlayEntry || ignorePops) return;
+    const want = Math.min(frame.depth || 0, MAX_LEVELS);
+    if (levels > want) {
+      // The server's stack shrank (refresh, feed switch): drop the extra entries.
+      ignorePops++;
+      history.go(want - levels);
+      levels = want;
+      return;
+    }
+    while (levels < want) history.pushState({ level: ++levels }, '');
+  }
+
+  function holdOverlayEntry() {
+    if (overlayEntry || ignorePops) return;
+    history.pushState({ overlay: true }, '');
+    overlayEntry = true;
+  }
+
+  function releaseOverlayEntry() {
+    if (!overlayEntry) return;
+    overlayEntry = false;
+    ignorePops++;
+    history.back();
+  }
+
+  window.addEventListener('popstate', () => {
+    if (ignorePops > 0) {
+      ignorePops--;
+      syncLevels();
+      return;
+    }
+    if (overlayEntry || mode !== 'post') {
+      // Back while the menu / select mode / viewer / search is open: just close it.
+      // (If the overlay had no entry of its own, Back used up a level entry; it is re-added below.)
+      if (!overlayEntry) levels = Math.max(0, levels - 1);
+      overlayEntry = false;
+      closeOverlayUi();
+      syncLevels();
+      return;
+    }
+    levels = Math.max(0, levels - 1);
+    send('back');
+  });
+
+  function goBack() {
+    if (!frame || !frame.depth) {
+      flashHud(frame?.where || 'Top level');
+      return;
+    }
+    if (levels > 0) history.back(); // popstate sends 'back'
+    else send('back');
+  }
+
   // ---- rendering -------------------------------------------------------------
 
   function showMessage(html) {
@@ -114,7 +182,10 @@
     } else if (msg.state === 'error') {
       if (frame) flashHud(msg.message || 'Something went wrong', 3500);
       else showMessage(msg.message || 'Something went wrong');
-      if (frame && typeof msg.depth === 'number') frame.depth = msg.depth;
+      if (frame && typeof msg.depth === 'number') {
+        frame.depth = msg.depth;
+        syncLevels();
+      }
     }
   }
 
@@ -124,16 +195,18 @@
   function showFrame(f) {
     const samePost = frame && frame.id === f.id;
     frame = f;
+    if (mode === 'select') dismiss();
     if (!samePost) offset = 0;
-    if (mode === 'select') exitSelect();
     offset = Math.min(offset, Math.max(0, postHeight() - SCREEN));
     postImg.src = f.image;
     applyOffset();
     message.hidden = true;
+    syncLevels();
     const bits = [f.where || (f.feed === 'following' ? 'Following' : 'For you')];
     if (f.liked) bits.push('♥');
     if (f.bookmarked) bits.push('saved');
-    if (f.targets?.length > 1) bits.push('→ to explore');
+    if (f.targets?.some((t) => t.kind === 'expand')) bits.push('→ expand');
+    else if (f.targets?.length > 1) bits.push('→ to explore');
     if (f.lightTheme) bits.push('tip: set X to “Lights out”');
     flashHud(bits.join(' · '));
   }
@@ -170,25 +243,31 @@
     }
   }
 
-  // Every "go somewhere" adds a history entry, so the glasses' system Back works too.
-  function pushLevel() {
-    if (pushed < MAX_HISTORY) history.pushState({ level: ++pushed }, '');
-  }
+  // ---- overlays: open / close ---------------------------------------------------
 
-  function goBack() {
-    if (!frame || !frame.depth) {
-      flashHud(frame?.where || 'Top level');
-      return;
+  // Close whatever overlay is showing (UI only; history is handled by the caller).
+  function closeOverlayUi() {
+    if (mode === 'menu') {
+      menu.hidden = true;
+    } else if (mode === 'media') {
+      media.hidden = true;
+      mediaImg.removeAttribute('src');
+    } else if (mode === 'search') {
+      search.hidden = true;
+    } else if (mode === 'select') {
+      document.body.classList.remove('selecting');
+      highlight.hidden = true;
+      targetLabel.hidden = true;
     }
-    if (pushed > 0) history.back(); // popstate sends 'back'
-    else send('back');
+    mode = 'post';
+    document.activeElement?.blur?.();
   }
 
-  window.addEventListener('popstate', () => {
-    pushed = Math.max(0, pushed - 1);
-    closeOverlays();
-    send('back');
-  });
+  // Close the overlay and remove its history entry.
+  function dismiss() {
+    closeOverlayUi();
+    releaseOverlayEntry();
+  }
 
   // ---- select mode -----------------------------------------------------------
 
@@ -200,14 +279,8 @@
     mode = 'select';
     sel = 0;
     document.body.classList.add('selecting');
+    holdOverlayEntry();
     renderSelection();
-  }
-
-  function exitSelect() {
-    mode = 'post';
-    document.body.classList.remove('selecting');
-    highlight.hidden = true;
-    targetLabel.hidden = true;
   }
 
   function renderSelection() {
@@ -231,9 +304,8 @@
       applyOffset();
     }
 
-    const hint = { nav: 'open', media: 'view', link: 'opens on phone only' }[t.kind] || '';
-    targetLabel.innerHTML = '';
-    targetLabel.append(document.createTextNode(t.label));
+    const hint = { nav: 'open', expand: 'show full text', media: 'view', link: 'opens on phone only' }[t.kind] || '';
+    targetLabel.textContent = t.label;
     const small = document.createElement('small');
     small.textContent = `${hint} · ${sel + 1}/${frame.targets.length}`;
     targetLabel.append(small);
@@ -249,13 +321,15 @@
   function activateSelection() {
     const t = frame.targets[sel];
     if (t.kind === 'media') {
-      exitSelect();
+      closeOverlayUi(); // keep the history entry: the viewer is an overlay too
       openMedia(t.mediaIndex);
     } else if (t.kind === 'link') {
       flashHud(`${t.label.replace(/^Link: /, '')}: external sites can’t open on the glasses`, 3000);
+    } else if (t.kind === 'expand') {
+      dismiss();
+      send('expand');
     } else {
-      exitSelect();
-      pushLevel();
+      dismiss();
       send('activate', { t: t.t });
     }
   }
@@ -268,32 +342,25 @@
     $('btn-bookmark').textContent = frame?.bookmarked ? 'Unsave' : 'Bookmark';
     $('btn-foryou').classList.toggle('active', frame?.where === 'For you');
     $('btn-following').classList.toggle('active', frame?.where === 'Following');
+    $('btn-expand').hidden = !frame?.targets?.some((t) => t.kind === 'expand');
     menu.hidden = false;
+    holdOverlayEntry();
     menu.querySelector('button:not([hidden])').focus();
-  }
-
-  function closeMenu() {
-    mode = 'post';
-    menu.hidden = true;
-    document.activeElement?.blur();
   }
 
   menu.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn) return;
     const action = btn.dataset.action;
-    closeMenu();
-    if (action === 'like' || action === 'bookmark' || action === 'refresh') {
-      send(action);
-      if (action === 'refresh') pushed = 0;
-    } else if (action === 'feed') {
-      send('feed', { feed: btn.dataset.feed });
-    } else if (action === 'place') {
-      pushLevel();
-      send('place', { name: btn.dataset.place });
-    } else if (action === 'search') {
+    if (action === 'search') {
+      closeOverlayUi(); // keep the history entry: search is an overlay too
       openSearch();
+      return;
     }
+    dismiss();
+    if (action === 'like' || action === 'bookmark' || action === 'refresh' || action === 'expand') send(action);
+    else if (action === 'feed') send('feed', { feed: btn.dataset.feed });
+    else if (action === 'place') send('place', { name: btn.dataset.place });
   });
 
   // Fallback focus movement for desktop browsers without spatial navigation.
@@ -310,25 +377,18 @@
     mode = 'search';
     searchInput.value = '';
     search.hidden = false;
+    holdOverlayEntry();
     // Focus only highlights the field; selecting it opens the glasses' text composer.
     searchInput.focus();
-  }
-
-  function closeSearch() {
-    mode = 'post';
-    search.hidden = true;
-    document.activeElement?.blur();
   }
 
   search.addEventListener('submit', (e) => {
     e.preventDefault();
     const q = searchInput.value.trim();
-    closeSearch();
-    if (!q) return;
-    pushLevel();
-    send('search', { q });
+    dismiss();
+    if (q) send('search', { q });
   });
-  $('search-cancel').addEventListener('click', closeSearch);
+  $('search-cancel').addEventListener('click', dismiss);
 
   // ---- image viewer ----------------------------------------------------------
 
@@ -338,24 +398,12 @@
     mediaIndex = Math.min(index, frame.media.length - 1);
     showMedia();
     media.hidden = false;
+    holdOverlayEntry();
   }
 
   function showMedia() {
     mediaImg.src = frame.media[mediaIndex];
     mediaCount.textContent = frame.media.length > 1 ? `${mediaIndex + 1} / ${frame.media.length}` : '';
-  }
-
-  function closeMedia() {
-    mode = 'post';
-    media.hidden = true;
-    mediaImg.removeAttribute('src');
-  }
-
-  function closeOverlays() {
-    if (mode === 'menu') closeMenu();
-    else if (mode === 'media') closeMedia();
-    else if (mode === 'search') closeSearch();
-    else if (mode === 'select') exitSelect();
   }
 
   // ---- input -----------------------------------------------------------------
@@ -366,7 +414,7 @@
     if (mode === 'search') {
       if (k === 'Escape') {
         e.preventDefault();
-        closeSearch();
+        dismiss();
       }
       return; // let the field, the composer and spatial navigation work normally
     }
@@ -374,7 +422,7 @@
     if (mode === 'menu') {
       if (k === 'Escape' || k === 'Backspace') {
         e.preventDefault();
-        closeMenu();
+        dismiss();
       } else if (k.startsWith('Arrow')) {
         // 2-column grid: DOM order matches screen position, so this behaves the
         // same as spatial navigation on the glasses and works on desktop too.
@@ -393,7 +441,7 @@
         mediaIndex--;
         showMedia();
       } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Backspace'].includes(k)) {
-        closeMedia();
+        dismiss();
       }
       return;
     }
@@ -403,7 +451,7 @@
       if (k === 'ArrowDown') moveSelection(1);
       else if (k === 'ArrowUp') moveSelection(-1);
       else if (k === 'Enter' || k === 'ArrowRight') activateSelection();
-      else if (k === 'ArrowLeft' || k === 'Escape' || k === 'Backspace') exitSelect();
+      else if (k === 'ArrowLeft' || k === 'Escape' || k === 'Backspace') dismiss();
       return;
     }
 

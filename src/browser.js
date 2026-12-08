@@ -259,6 +259,20 @@ export class XBrowser {
     return this.capture();
   }
 
+  // Show the full text of a truncated post in place.
+  async expand() {
+    if (this.current && this.current !== TOP) {
+      const ok = await this.page.evaluate((id) => window.__xg.expand(id), this.current);
+      if (ok) await this.page.waitForTimeout(700);
+    }
+    return this.capture();
+  }
+
+  async autoExpand() {
+    if (!config.autoExpand || !this.current || this.current === TOP) return;
+    if (await this.page.evaluate((id) => window.__xg.expand(id), this.current)) await this.page.waitForTimeout(600);
+  }
+
   async toggle(kind) {
     const sel = kind === 'like' ? '[data-testid="like"], [data-testid="unlike"]' : '[data-testid="bookmark"], [data-testid="removeBookmark"]';
     if (this.current && this.current !== TOP) {
@@ -282,11 +296,18 @@ export class XBrowser {
         if (await this.loginRequired()) return { type: 'status', state: 'login_required' };
         return { type: 'status', state: 'error', message: `Nothing to show in ${where}.`, depth: this.stack.length };
       }
+      await this.autoExpand();
       info = await this.page.evaluate((id) => window.__xg.capture(id), this.current);
     }
     if (!info) return { type: 'status', state: 'error', message: 'Lost track of the post. Try Refresh.' };
     const { box } = info;
-    const jpeg = await this.page.screenshot({ type: 'jpeg', quality: config.jpegQuality, clip: box });
+    // fullPage + page coordinates lets the capture run past the bottom of the window.
+    const jpeg = await this.page.screenshot({
+      type: 'jpeg',
+      quality: config.jpegQuality,
+      fullPage: true,
+      clip: { x: box.x, y: info.pageY, width: box.width, height: box.height },
+    });
     const s = config.scale;
     return {
       type: 'frame',

@@ -94,7 +94,7 @@ export function xgRuntime(ITEM, CSS) {
     }
 
     const more = el.querySelector('[data-testid="tweet-text-show-more-link"]');
-    if (more) add(more, 'nav', 'Show more');
+    if (more) add(more, 'expand', 'Expand post');
 
     const text = el.querySelector('[data-testid="tweetText"]');
     let links = 0;
@@ -173,13 +173,22 @@ export function xgRuntime(ITEM, CSS) {
     await waitImages(el);
     hideOverlays(el);
     const r = el.getBoundingClientRect();
+    // The whole item, even past the bottom of the window (long, expanded posts), up to a sane limit.
     const box = {
       x: Math.max(0, r.left),
       y: Math.max(0, r.top),
       width: Math.min(r.width, innerWidth),
-      height: Math.max(1, Math.min(r.bottom, innerHeight) - Math.max(0, r.top)),
+      height: Math.max(1, Math.min(r.height, 4000)),
     };
-    return { box, ...describe(el, box), background: getComputedStyle(document.body).backgroundColor };
+    return { box, pageY: box.y + window.scrollY, ...describe(el, box), background: getComputedStyle(document.body).backgroundColor };
+  }
+
+  // Click "Show more" so the full text shows in place. Returns false if there is nothing to expand.
+  function expand(id) {
+    const more = find(id)?.querySelector('[data-testid="tweet-text-show-more-link"]');
+    if (!more) return false;
+    more.click();
+    return true;
   }
 
   // The part of a page above its first item (a profile's header and bio, for example).
@@ -196,7 +205,7 @@ export function xgRuntime(ITEM, CSS) {
     await waitImages(document.querySelector('[data-testid="primaryColumn"]') || document.body);
     hideOverlays(null);
     const box = { x: 0, y: 0, width: innerWidth, height: Math.max(1, h) };
-    return { box, media: [], targets: [], liked: false, bookmarked: false, background: getComputedStyle(document.body).backgroundColor };
+    return { box, pageY: window.scrollY, media: [], targets: [], liked: false, bookmarked: false, background: getComputedStyle(document.body).backgroundColor };
   }
 
   function activate(id, t) {
@@ -220,7 +229,7 @@ export function xgRuntime(ITEM, CSS) {
     return true;
   }
 
-  window.__xg = { list, capture, captureHeader, headerHeight, activate, toggle };
+  window.__xg = { list, capture, captureHeader, headerHeight, activate, expand, toggle };
 }
 
 export const INIT_SCRIPT = `(${xgRuntime.toString()})(${JSON.stringify(ITEM_SELECTOR)}, ${JSON.stringify(VIEW_CSS)});`;

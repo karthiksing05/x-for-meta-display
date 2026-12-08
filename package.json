@@ -1,5 +1,5 @@
 {
-  "name": "x-for-meta-display",
+  "name": "slopmedia",
   "version": "0.1.0",
   "description": "Self-hosted remote browser that shows your own x.com feed on Meta Ray-Ban Display glasses, one post per screen.",
   "type": "module",

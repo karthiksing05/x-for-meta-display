@@ -1,6 +1,6 @@
 {
-  "name": "Feed Glass",
-  "short_name": "Feed Glass",
+  "name": "SlopMedia",
+  "short_name": "SlopMedia",
   "description": "Your own x.com feed, one post per screen, streamed from a browser you host.",
   "start_url": "/",
   "display": "standalone",

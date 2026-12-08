@@ -48,4 +48,6 @@ export const config = {
   scale: num(env.SCALE, 1.5),
   jpegQuality: num(env.JPEG_QUALITY, 80),
   startUrl: env.START_URL || 'https://x.com/home',
+  // Expand every truncated post ("Show more") automatically.
+  autoExpand: bool(env.AUTO_EXPAND, false),
 };

@@ -46,6 +46,7 @@ const ACTIONS = {
   next: (b) => b.step(1),
   prev: (b) => b.step(-1),
   activate: (b, msg) => b.activate(msg.t),
+  expand: (b) => b.expand(),
   search: (b, msg) => b.search(msg.q),
   place: (b, msg) => b.place(msg.name),
   back: (b) => b.back(),
