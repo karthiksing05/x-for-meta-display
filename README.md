@@ -40,11 +40,11 @@ window as "next post", "open thread" and so on.
 ```bash
 git clone <this repo> && cd x-for-meta-display
 npm install
-npm run login     # a Chrome window opens: log in to x.com, then close it
+npm run login     # a normal Chrome window opens: log in to x.com, then quit it
 npm run share     # starts the server + HTTPS tunnel, prints your glasses URL and a QR code
 ```
 
-`npm run login` saves the login in `./.profile/`. That folder **is** your X
+`npm run login` opens a plain Chrome window, not one controlled by automation, because x.com refuses logins from automated browsers. It saves the login in `./.profile/`. That folder **is** your X
 session: it's ignored by git, so keep it private. While you're logged in, set
 X to **Settings › Accessibility, display and languages › Display ›
 Background: Lights out**. Pure black is transparent on the glasses, so a white
@@ -138,13 +138,15 @@ Web Apps docs for input, design and distribution.
 
 | Problem | Fix |
 |---|---|
+| x.com says "We've temporarily limited your login" | x.com saw an automated login attempt. Wait about an hour without retrying, then use `npm run login` (it opens a plain Chrome window) |
 | Glasses say "Not logged in" | Stop the server, run `npm run login`, log in, close the window, start again |
 | "Could not load x.com … 403" | You set `HEADLESS=true`; x.com blocks headless Chrome. Set it back to `false` |
 | Posts are white and glaring | Set X's background to **Lights out** (see Quick start) |
 | Stuck on "Connecting…" | The server or tunnel is down, or the URL has an old tunnel address |
 | "Can't reach your server, or the access code is wrong" | Check that `?k=` in the URL matches `.access-code` |
 | "Lost track of the post" | Pinch › Refresh. x.com changed the page under us |
-| Profile is "in use" | Close any other window the app's Chrome opened, then retry |
+| Profile is "in use" | Quit the login Chrome window (or the server) before starting the other |
+| `npm run login` can't find Chrome | Set `CHROME_PATH` in `.env` to your Chrome executable |
 | Something broke after an x.com update | x.com's markup changes now and then; the selectors are at the top of [src/browser.js](src/browser.js) |
 
 ## Security notes

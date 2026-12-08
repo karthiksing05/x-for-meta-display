@@ -31,6 +31,8 @@ export async function launchContext({ headless, viewport = true }) {
   const opts = {
     headless,
     colorScheme: 'dark',
+    // Playwright turns Chrome's sandbox off by default; keep it on.
+    chromiumSandbox: true,
     // Keep rendering while the window is behind other windows.
     args: ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'],
   };

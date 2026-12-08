@@ -5,6 +5,9 @@
   Look up current details with the `wearables` MCP server (`search_webapps_docs`) rather than guessing.
 - x.com returns HTTP 403 to headless Chrome, so the remote browser runs headed. Do not add bot-detection evasion
   ("stealth" plugins, UA spoofing, fingerprint patches); this project stays a real browser used at human pace.
+- Login is done by hand in a plain Chrome started directly (src/login.js), never through Playwright: x.com blocks
+  automated logins. It shares the profile and uses `--use-mock-keychain` (macOS) / `--password-store=basic` (Linux)
+  so the Playwright-launched browser can read the cookies.
 - Never log, print, commit or send `.profile/`, `.access-code` or `.env`.
 - x.com selectors live at the top of `src/browser.js` (`POST`, `VIEW_CSS`, `data-testid` lookups). They are the usual
   thing to fix when x.com changes.
