@@ -89,10 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let running = isRunning
         let problem = running && (status.state == "login_required" || status.state == "error")
-        let name = problem ? "exclamationmark.triangle" : "eyeglasses"
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "SlopMedia")
-        image?.isTemplate = true
-        button.image = image
+        if problem {
+            let image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "SlopMedia")
+            image?.isTemplate = true
+            button.image = image
+        } else {
+            button.image = menuBarIcon
+        }
         button.appearsDisabled = !running
         button.toolTip = "SlopMedia: \(stateText)"
     }
@@ -342,6 +345,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.runModal()
     }
 }
+
+// The SlopMedia mark (an X with glasses on top) as a monochrome template image,
+// so macOS tints it for light/dark menu bars. Same geometry as scripts/make-icons.swift.
+let menuBarIcon: NSImage = {
+    let size = NSSize(width: 20, height: 20)
+    let image = NSImage(size: size, flipped: false) { rect in
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+        let s = rect.width
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        let x = CGMutablePath()
+        x.move(to: CGPoint(x: 0.2 * s, y: 0.2 * s)); x.addLine(to: CGPoint(x: 0.8 * s, y: 0.8 * s))
+        x.move(to: CGPoint(x: 0.2 * s, y: 0.8 * s)); x.addLine(to: CGPoint(x: 0.8 * s, y: 0.2 * s))
+        let lenses = CGMutablePath()
+        let w = 0.29 * s, h = 0.22 * s, r = 0.08 * s, y = 0.39 * s
+        lenses.addRoundedRect(in: CGRect(x: 0.18 * s, y: y, width: w, height: h), cornerWidth: r, cornerHeight: r)
+        lenses.addRoundedRect(in: CGRect(x: 0.53 * s, y: y, width: w, height: h), cornerWidth: r, cornerHeight: r)
+        let frames = CGMutablePath()
+        frames.addPath(lenses)
+        frames.move(to: CGPoint(x: 0.47 * s, y: 0.55 * s)); frames.addLine(to: CGPoint(x: 0.53 * s, y: 0.55 * s))
+        frames.move(to: CGPoint(x: 0.18 * s, y: 0.57 * s)); frames.addLine(to: CGPoint(x: 0.06 * s, y: 0.62 * s))
+        frames.move(to: CGPoint(x: 0.82 * s, y: 0.57 * s)); frames.addLine(to: CGPoint(x: 0.94 * s, y: 0.62 * s))
+
+        ctx.setStrokeColor(NSColor.black.cgColor)
+        ctx.addPath(x); ctx.setLineWidth(0.13 * s); ctx.strokePath()
+        // gap around the glasses
+        ctx.saveGState()
+        ctx.setBlendMode(.clear)
+        ctx.addPath(frames); ctx.setLineWidth(0.2 * s); ctx.strokePath()
+        ctx.addPath(lenses); ctx.fillPath()
+        ctx.restoreGState()
+        // X faintly through the lenses
+        ctx.saveGState()
+        ctx.addPath(lenses); ctx.clip()
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.35).cgColor)
+        ctx.addPath(x); ctx.setLineWidth(0.13 * s); ctx.strokePath()
+        ctx.restoreGState()
+        ctx.setStrokeColor(NSColor.black.cgColor)
+        ctx.addPath(frames); ctx.setLineWidth(0.085 * s); ctx.strokePath()
+        return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "SlopMedia"
+    return image
+}()
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

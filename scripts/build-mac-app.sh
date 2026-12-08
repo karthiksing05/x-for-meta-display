@@ -34,11 +34,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>SlopMediaRepo</key><string>$ROOT</string>
 </dict>
 </plist>
 PLIST
+
+[[ -f "$ROOT/macos/AppIcon.icns" ]] && cp "$ROOT/macos/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 # Ad-hoc signature so macOS will run it and allow Open at Login.
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
