@@ -1,0 +1,24 @@
+{
+  "name": "x-for-meta-display",
+  "version": "0.1.0",
+  "description": "Self-hosted remote browser that shows your own x.com feed on Meta Ray-Ban Display glasses, one post per screen.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "setup": "playwright install chromium",
+    "login": "node src/login.js",
+    "start": "node src/server.js",
+    "share": "node src/share.js",
+    "icon": "node scripts/make-icon.js",
+    "check": "node --check src/config.js && node --check src/browser.js && node --check src/server.js && node --check src/login.js && node --check src/share.js && node --check public/app.js"
+  },
+  "dependencies": {
+    "playwright": "^1.65.2",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.23.1"
+  }
+}

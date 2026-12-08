@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=600, height=600, initial-scale=1.0, user-scalable=no">
+  <meta name="mrbd-web-app-capable" content="yes">
+  <meta name="application-name" content="Feed Glass">
+  <meta name="description" content="Your own x.com feed, one post per screen, streamed from a browser you host.">
+  <meta name="referrer" content="no-referrer">
+  <title>Feed Glass</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-96.png" sizes="96x96">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="stage" aria-live="polite">
+    <img id="post" alt="">
+  </main>
+
+  <div id="message" class="center" hidden></div>
+  <div id="hud" aria-hidden="true"></div>
+  <div id="busy" aria-hidden="true"></div>
+
+  <section id="media" hidden>
+    <img id="media-img" alt="Post image">
+    <div id="media-count"></div>
+  </section>
+
+  <nav id="menu" hidden aria-label="Actions">
+    <button data-action="open">Open thread</button>
+    <button data-action="like" id="btn-like">Like</button>
+    <button data-action="bookmark" id="btn-bookmark">Bookmark</button>
+    <button data-action="media" id="btn-media">View images</button>
+    <button data-action="feed" data-feed="for_you" id="btn-foryou">For you</button>
+    <button data-action="feed" data-feed="following" id="btn-following">Following</button>
+    <button data-action="refresh">Refresh</button>
+    <button data-action="close">Close</button>
+  </nav>
+
+  <script src="/app.js"></script>
+</body>
+</html>

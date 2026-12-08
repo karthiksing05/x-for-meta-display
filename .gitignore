@@ -1,0 +1,6 @@
+node_modules/
+.env
+# Your logged-in browser profile and access code: never commit these.
+.profile/
+.access-code
+.DS_Store
