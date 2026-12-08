@@ -1,31 +1,18 @@
 // Drives one real Chrome window that is logged into x.com as you, and turns
-// "the post you're looking at" into a 600px-wide JPEG for the glasses.
+// "the item you're looking at" into a 600px-wide JPEG (plus the positions of
+// the parts you can open) for the glasses.
 import { chromium } from 'playwright';
 import { config } from './config.js';
+import { INIT_SCRIPT, ITEM_SELECTOR } from './runtime.js';
 
-// Our "view" over x.com: CSS added to every page load in the remote browser.
-// Edit this to change what the glasses see.
-const VIEW_CSS = `
-  [data-testid="BottomBar"], [data-testid="DMDrawer"], [data-testid="sidebarColumn"],
-  [data-testid="GrokDrawer"], header[role="banner"] { display: none !important; }
-  html, body { background: #000 !important; scrollbar-width: none !important; }
-  .xg-hidden { visibility: hidden !important; }
-`;
-
-const INIT_SCRIPT = `(() => {
-  const add = () => {
-    if (document.getElementById('xg-style')) return;
-    const s = document.createElement('style');
-    s.id = 'xg-style';
-    s.textContent = ${JSON.stringify(VIEW_CSS)};
-    (document.head || document.documentElement).appendChild(s);
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
-  else add();
-})();`;
-
-const POST = 'article[data-testid="tweet"]';
 const FEED_TABS = { for_you: 0, following: 1 };
+const TOP = '__top'; // pseudo-item: the page header (e.g. a profile's bio)
+
+export const PLACES = {
+  explore: 'https://x.com/explore',
+  bookmarks: 'https://x.com/i/bookmarks',
+  notifications: 'https://x.com/notifications',
+};
 
 export async function launchContext({ headless, viewport = true }) {
   const opts = {
@@ -53,97 +40,27 @@ export async function launchContext({ headless, viewport = true }) {
   }
 }
 
-// ---- functions that run inside the x.com page ----------------------------
-
-function pageListPosts(sel) {
-  const hash = (s) => {
-    let h = 0;
-    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-    return 'h' + (h >>> 0).toString(36);
-  };
-  const out = [];
-  for (const el of document.querySelectorAll(sel)) {
-    const r = el.getBoundingClientRect();
-    if (r.height < 10) continue;
-    const link = el.querySelector('a[href*="/status/"] time')?.closest('a');
-    const m = link?.getAttribute('href')?.match(/status\/(\d+)/);
-    // Ads have no timestamp link; identify them by their text instead.
-    const id = m ? m[1] : hash((el.innerText || '').slice(0, 120));
-    out.push({ id, top: r.top, bottom: r.bottom });
-  }
-  return out.sort((a, b) => a.top - b.top);
+function placeName(href, feed) {
+  const u = new URL(href);
+  const p = u.pathname;
+  if (p === '/home') return feed === 'following' ? 'Following' : 'For you';
+  if (/\/status\/\d+/.test(p)) return 'Thread';
+  if (p.startsWith('/search')) return `Search: ${u.searchParams.get('q') || ''}`.slice(0, 40);
+  if (p.startsWith('/explore')) return 'Explore';
+  if (p.startsWith('/i/bookmarks')) return 'Bookmarks';
+  if (p.startsWith('/i/history')) return 'Bookmarks & history';
+  if (p.startsWith('/i/trending')) return 'Trending';
+  if (p.startsWith('/notifications')) return 'Notifications';
+  if (p.startsWith('/hashtag/')) return `#${decodeURIComponent(p.split('/')[2] || '')}`;
+  const handle = p.split('/')[1];
+  return handle && handle !== 'i' ? `@${handle}` : p;
 }
-
-async function pageCapture({ sel, id }) {
-  const find = () => {
-    for (const el of document.querySelectorAll(sel)) {
-      const link = el.querySelector('a[href*="/status/"] time')?.closest('a');
-      const m = link?.getAttribute('href')?.match(/status\/(\d+)/);
-      if (m && m[1] === id) return el;
-      if (!m) {
-        let h = 0;
-        const s = (el.innerText || '').slice(0, 120);
-        for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-        if ('h' + (h >>> 0).toString(36) === id) return el;
-      }
-    }
-    return null;
-  };
-  let el = find();
-  if (!el) return null;
-  window.scrollBy(0, el.getBoundingClientRect().top);
-  await new Promise((r) => setTimeout(r, 150));
-  el = find() || el;
-
-  const imgs = [...el.querySelectorAll('img')];
-  await Promise.race([
-    Promise.all(imgs.map((i) => (i.complete ? null : i.decode().catch(() => null)))),
-    new Promise((r) => setTimeout(r, 1500)),
-  ]);
-
-  // Hide sticky/fixed bars (tabs, "new posts" pill...) so they don't cover the post.
-  for (const n of document.querySelectorAll('body *')) {
-    const pos = getComputedStyle(n).position;
-    if ((pos === 'fixed' || pos === 'sticky') && !n.contains(el) && !el.contains(n)) n.classList.add('xg-hidden');
-  }
-
-  const r = el.getBoundingClientRect();
-  const media = [...el.querySelectorAll('img[src*="pbs.twimg.com/media"]')].map((i) => {
-    const u = new URL(i.src);
-    u.searchParams.set('name', 'large');
-    return u.toString();
-  });
-  return {
-    x: Math.max(0, r.left),
-    y: Math.max(0, r.top),
-    width: Math.min(r.width, innerWidth),
-    height: Math.max(1, Math.min(r.bottom, innerHeight) - Math.max(0, r.top)),
-    media,
-    liked: !!el.querySelector('[data-testid="unlike"]'),
-    bookmarked: !!el.querySelector('[data-testid="removeBookmark"]'),
-    background: getComputedStyle(document.body).backgroundColor,
-  };
-}
-
-function pageClickInPost({ sel, id, target }) {
-  for (const el of document.querySelectorAll(sel)) {
-    const link = el.querySelector('a[href*="/status/"] time')?.closest('a');
-    if (!link?.getAttribute('href')?.includes(`/status/${id}`)) continue;
-    const node = target === 'open' ? link : el.querySelector(target);
-    if (!node) return false;
-    node.click();
-    return true;
-  }
-  return false;
-}
-
-// ---- the controller --------------------------------------------------------
 
 export class XBrowser {
   constructor() {
     this.queue = Promise.resolve();
-    this.current = null; // id of the post on screen
-    this.stack = []; // post ids to return to when going back from a thread
+    this.current = null; // id of the item on screen, or TOP
+    this.stack = []; // item ids to return to, one per page we navigated into
     this.feed = 'for_you';
   }
 
@@ -160,6 +77,10 @@ export class XBrowser {
     await this.context.addCookies([{ name: 'night_mode', value: '2', domain: '.x.com', path: '/' }]);
     await this.context.addInitScript({ content: INIT_SCRIPT });
     this.page = this.context.pages()[0] ?? (await this.context.newPage());
+    // Links that try to open a new tab (external sites) are closed: the glasses only show x.com.
+    this.context.on('page', (p) => {
+      if (p !== this.page) p.close().catch(() => {});
+    });
   }
 
   async close() {
@@ -168,21 +89,36 @@ export class XBrowser {
 
   async loginRequired() {
     const url = this.page.url();
-    if (/\/(login|i\/flow|logout)/.test(url) || url === 'https://x.com/') return true;
+    if (/\/(login|i\/flow|i\/jf|logout)/.test(url) || url === 'https://x.com/') return true;
     return (await this.page.locator('[data-testid="loginButton"], [data-testid="login"]').count()) > 0;
   }
 
-  async waitForPosts(timeout = 15000) {
+  async waitForItems(timeout = 12000) {
     try {
-      await this.page.waitForSelector(POST, { timeout });
+      await this.page.waitForSelector(ITEM_SELECTOR, { timeout });
+      await this.page.waitForTimeout(300);
       return true;
     } catch {
       return false;
     }
   }
 
-  async posts() {
-    return this.page.evaluate(pageListPosts, POST);
+  async items() {
+    return this.page.evaluate(() => window.__xg.list());
+  }
+
+  // Pages with a header worth showing (profiles, hashtags) open on it.
+  async headerWorthShowing() {
+    const p = new URL(this.page.url()).pathname;
+    if (/^\/(home|search|explore|i\/|notifications)|\/status\//.test(p)) return false;
+    return (await this.page.evaluate(() => window.__xg.headerHeight())) > 200;
+  }
+
+  async landingItem() {
+    const m = this.page.url().match(/status\/(\d+)/);
+    if (m && (await this.items()).some((i) => i.id === m[1])) return m[1];
+    if (await this.headerWorthShowing()) return TOP;
+    return null;
   }
 
   async home() {
@@ -194,11 +130,11 @@ export class XBrowser {
       const hint = config.headless ? ' x.com blocks headless Chrome: set HEADLESS=false.' : '';
       return { type: 'status', state: 'error', message: `Could not load x.com (${err.message.split('\n')[0]}).${hint}` };
     }
-    if (!(await this.waitForPosts())) {
+    if (!(await this.waitForItems(15000))) {
       if (await this.loginRequired()) return { type: 'status', state: 'login_required' };
       return { type: 'status', state: 'error', message: 'No posts loaded. Check the remote browser.' };
     }
-    if (this.feed !== 'for_you') return this.switchFeed(this.feed);
+    if (this.feed !== 'for_you' && /x\.com\/home/.test(config.startUrl)) return this.switchFeed(this.feed);
     return this.capture();
   }
 
@@ -207,28 +143,80 @@ export class XBrowser {
     this.feed = feed;
     if (!/x\.com\/home/.test(this.page.url())) {
       this.stack = [];
-      await this.page.goto(config.startUrl, { waitUntil: 'domcontentloaded' });
-      await this.waitForPosts();
+      await this.page.goto('https://x.com/home', { waitUntil: 'domcontentloaded' });
+      await this.waitForItems();
     }
     await this.page.evaluate((i) => {
       document.querySelectorAll('[role="tablist"] [role="tab"]')[i]?.click();
       window.scrollTo(0, 0);
     }, FEED_TABS[feed]);
     await this.page.waitForTimeout(1500);
-    await this.waitForPosts();
+    await this.waitForItems();
     this.current = null;
     return this.capture();
   }
 
-  // dir = +1 for next post, -1 for previous.
+  // Open an x.com URL as a new level (Back returns to where you were).
+  // Navigates inside x.com's own app (no page reload), so the feed you came
+  // from stays in memory and Back returns to the same post.
+  async go(url) {
+    const from = this.current;
+    this.stack.push(from);
+    const u = new URL(url);
+    await this.page.evaluate((p) => {
+      history.pushState({}, '', p);
+      dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    }, u.pathname + u.search);
+    const switched = await this.page
+      .waitForFunction(
+        (old) => {
+          const l = window.__xg.list();
+          return l.length > 0 && !l.some((i) => i.id === old);
+        },
+        from,
+        { timeout: 10000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    if (!switched) {
+      // In-app navigation didn't take: fall back to a full page load.
+      await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+      await this.waitForItems();
+    }
+    await this.page.waitForTimeout(300);
+    this.current = await this.landingItem();
+    return this.capture();
+  }
+
+  search(q) {
+    const query = String(q || '').trim().slice(0, 200);
+    if (!query) return this.capture();
+    return this.go(`https://x.com/search?q=${encodeURIComponent(query)}&src=typed_query`);
+  }
+
+  place(name) {
+    if (!PLACES[name]) throw new Error(`Unknown place: ${name}`);
+    return this.go(PLACES[name]);
+  }
+
+  // dir = +1 for next item, -1 for previous.
   async step(dir) {
+    if (this.current === TOP) {
+      if (dir < 0) return this.capture();
+      this.current = (await this.items())[0]?.id ?? null;
+      return this.capture();
+    }
     for (let attempt = 0; attempt < 6; attempt++) {
-      const posts = await this.posts();
-      const i = posts.findIndex((p) => p.id === this.current);
+      const items = await this.items();
+      const i = items.findIndex((p) => p.id === this.current);
+      if (i === 0 && dir < 0 && (await this.headerWorthShowing())) {
+        this.current = TOP;
+        return this.capture();
+      }
       let next;
-      if (i >= 0) next = posts[i + dir];
-      else if (dir > 0) next = posts.find((p) => p.top >= -2);
-      else next = [...posts].reverse().find((p) => p.bottom <= 2);
+      if (i >= 0) next = items[i + dir];
+      else if (dir > 0) next = items.find((p) => p.top >= -2);
+      else next = [...items].reverse().find((p) => p.bottom <= 2);
       if (next) {
         this.current = next.id;
         return this.capture();
@@ -245,16 +233,21 @@ export class XBrowser {
     return this.capture();
   }
 
-  async open() {
-    if (!this.current) return this.capture();
+  // Open one of the highlighted parts of the current item (thread, profile, quote, hashtag...).
+  async activate(t) {
+    if (!this.current || this.current === TOP) return this.capture();
+    const before = this.page.url();
     const from = this.current;
-    const clicked = await this.page.evaluate(pageClickInPost, { sel: POST, id: from, target: 'open' });
-    if (!clicked) return this.capture();
-    await this.page.waitForURL(new RegExp(`/status/${from}`), { timeout: 8000 }).catch(() => {});
-    await this.waitForPosts();
-    await this.page.waitForTimeout(400);
+    const ok = await this.page.evaluate(([id, target]) => window.__xg.activate(id, target), [from, String(t)]);
+    if (!ok) return this.capture();
+    const moved = await this.page
+      .waitForURL((u) => u.href !== before, { timeout: 8000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!moved) return this.capture();
     this.stack.push(from);
-    this.current = from; // the post you opened stays in focus; replies are below it
+    await this.waitForItems();
+    this.current = await this.landingItem();
     return this.capture();
   }
 
@@ -262,47 +255,53 @@ export class XBrowser {
     if (!this.stack.length) return this.capture();
     this.current = this.stack.pop();
     await this.page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => {});
-    await this.waitForPosts();
-    await this.page.waitForTimeout(500);
+    await this.waitForItems();
     return this.capture();
   }
 
   async toggle(kind) {
-    const target = kind === 'like' ? '[data-testid="like"], [data-testid="unlike"]' : '[data-testid="bookmark"], [data-testid="removeBookmark"]';
-    if (this.current) {
-      await this.page.evaluate(pageClickInPost, { sel: POST, id: this.current, target });
+    const sel = kind === 'like' ? '[data-testid="like"], [data-testid="unlike"]' : '[data-testid="bookmark"], [data-testid="removeBookmark"]';
+    if (this.current && this.current !== TOP) {
+      await this.page.evaluate(([id, s]) => window.__xg.toggle(id, s), [this.current, sel]);
       await this.page.waitForTimeout(400);
     }
     return this.capture();
   }
 
   async capture() {
-    const posts = await this.posts();
-    if (!posts.some((p) => p.id === this.current)) {
-      this.current = (posts.find((p) => p.bottom > 40) ?? posts[0])?.id ?? null;
+    const where = placeName(this.page.url(), this.feed);
+    let info;
+    if (this.current === TOP) {
+      info = await this.page.evaluate(() => window.__xg.captureHeader());
+    } else {
+      const items = await this.items();
+      if (!items.some((p) => p.id === this.current)) {
+        this.current = (items.find((p) => p.bottom > 40) ?? items[0])?.id ?? null;
+      }
+      if (!this.current) {
+        if (await this.loginRequired()) return { type: 'status', state: 'login_required' };
+        return { type: 'status', state: 'error', message: `Nothing to show in ${where}.`, depth: this.stack.length };
+      }
+      info = await this.page.evaluate((id) => window.__xg.capture(id), this.current);
     }
-    if (!this.current) {
-      if (await this.loginRequired()) return { type: 'status', state: 'login_required' };
-      return { type: 'status', state: 'error', message: 'No post on screen.' };
-    }
-    const info = await this.page.evaluate(pageCapture, { sel: POST, id: this.current });
     if (!info) return { type: 'status', state: 'error', message: 'Lost track of the post. Try Refresh.' };
-    const jpeg = await this.page.screenshot({
-      type: 'jpeg',
-      quality: config.jpegQuality,
-      clip: { x: info.x, y: info.y, width: info.width, height: info.height },
-    });
+    const { box } = info;
+    const jpeg = await this.page.screenshot({ type: 'jpeg', quality: config.jpegQuality, clip: box });
+    const s = config.scale;
     return {
       type: 'frame',
       id: this.current,
       image: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
-      width: Math.round(info.width * config.scale),
-      height: Math.round(info.height * config.scale),
+      width: Math.round(box.width * s),
+      height: Math.round(box.height * s),
+      // Target rectangles in image pixels, for drawing highlights.
+      targets: info.targets.map((t) => ({ ...t, rect: t.rect.map((v) => Math.round(v * s)) })),
       media: info.media,
       liked: info.liked,
       bookmarked: info.bookmarked,
       lightTheme: !/rgb\(0, 0, 0\)|rgba\(0, 0, 0/.test(info.background),
       feed: this.feed,
+      where,
       depth: this.stack.length,
     };
   }

@@ -12,13 +12,34 @@ html, body {
 [hidden] { display: none !important; }
 
 #stage { position: absolute; inset: 0; overflow: hidden; }
-#post {
-  display: block;
+#sheet {
+  position: relative;
   width: 600px;
-  height: auto;
   transform: translateY(0);
   transition: transform 160ms ease-out;
 }
+#post { display: block; width: 600px; height: auto; }
+
+/* Selection highlight drawn over the post image. */
+#highlight {
+  position: absolute;
+  border: 3px solid #00d4ff;
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.25), 0 0 22px rgba(0, 212, 255, 0.55);
+  pointer-events: none;
+  transition: left 120ms, top 120ms, width 120ms, height 120ms;
+}
+body.selecting #post { filter: brightness(0.75); }
+
+#target-label {
+  position: absolute; left: 16px; right: 16px; bottom: 14px;
+  padding: 10px 16px; border-radius: 14px;
+  background: rgba(0, 0, 0, 0.88);
+  border: 2px solid #00d4ff;
+  color: #fff; font-size: 22px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#target-label small { color: #9a9a9a; font-size: 17px; margin-left: 8px; }
 
 .center {
   position: absolute; inset: 0;
@@ -50,20 +71,34 @@ html, body {
 
 #menu {
   position: absolute; inset: 0;
-  display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
-  align-content: center; padding: 24px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  align-content: center; padding: 18px 24px;
   background: rgba(0, 0, 0, 0.92);
 }
-#menu button {
+#menu button, #search button {
   min-height: 88px;
-  font: inherit; font-size: 24px;
+  font: inherit; font-size: 23px;
   color: #f2f2f2; background: #141414;
   border: 2px solid #333; border-radius: 18px;
 }
-#menu button:focus, #menu button:focus-visible {
+#menu button:focus, #menu button:focus-visible,
+#search button:focus, #search input:focus {
   outline: none;
   border-color: #00d4ff;
   box-shadow: 0 0 0 3px rgba(0, 212, 255, 0.35), 0 0 18px rgba(0, 212, 255, 0.5);
   color: #fff;
 }
 #menu button.active { color: #7fdcff; }
+
+#search {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; justify-content: center; gap: 18px;
+  padding: 40px; background: #000;
+}
+#search label { font-size: 26px; color: #e6e6e6; }
+#search input {
+  min-height: 88px; padding: 0 20px;
+  font: inherit; font-size: 26px; color: #fff;
+  background: #141414; border: 2px solid #333; border-radius: 18px;
+}
+#search .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

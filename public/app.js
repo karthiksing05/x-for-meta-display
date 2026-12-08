@@ -1,10 +1,16 @@
 // Glasses client. Input arrives as ArrowUp/Down/Left/Right + Enter key events
-// (Neural Band / touchpad). Posts arrive as JPEGs from the remote browser.
+// (Neural Band / touchpad). Posts arrive as JPEGs from the remote browser,
+// together with the rectangles of the parts you can open.
 //
+// Browsing
 //   Down / Up     scroll a tall post, then next / previous post
-//   Right         open the thread (replies)
-//   Left          back out of the thread
-//   Enter         actions menu (like, bookmark, images, switch feed, refresh)
+//   Right         select mode: highlight the parts of this post you can open
+//   Left          back to where you were
+//   Enter         menu (like, bookmark, feeds, explore, search, bookmarks...)
+// Select mode
+//   Down / Up     move the highlight (thread, author, quoted post, images, @mentions, #tags...)
+//   Enter/Right   open it
+//   Left          leave select mode
 (() => {
   'use strict';
 
@@ -13,7 +19,10 @@
   const MAX_HISTORY = 4; // the glasses allow 5 history entries including the first page
 
   const $ = (id) => document.getElementById(id);
+  const sheet = $('sheet');
   const postImg = $('post');
+  const highlight = $('highlight');
+  const targetLabel = $('target-label');
   const message = $('message');
   const hud = $('hud');
   const busy = $('busy');
@@ -21,18 +30,23 @@
   const media = $('media');
   const mediaImg = $('media-img');
   const mediaCount = $('media-count');
+  const search = $('search');
+  const searchInput = $('search-input');
 
-  // Access code: from ?k= on first load, remembered afterwards.
+  // Access code: from the URL (https://host/<code> or ?k=<code>), remembered afterwards.
   const params = new URLSearchParams(location.search);
-  const key = params.get('k') || localStorage.getItem('xg-key') || '';
-  if (params.get('k')) localStorage.setItem('xg-key', key);
+  const segment = location.pathname.replace(/^\/+|\/+$/g, '');
+  const fromUrl = params.get('k') || (/^[A-Za-z0-9_-]{6,}$/.test(segment) ? segment : '');
+  const key = fromUrl || localStorage.getItem('xg-key') || '';
+  if (fromUrl) localStorage.setItem('xg-key', fromUrl);
 
   let ws = null;
   let retry = 0;
   let frame = null;
   let offset = 0;
   let pending = 0;
-  let mode = 'post'; // post | menu | media
+  let mode = 'post'; // post | select | menu | media | search
+  let sel = 0;
   let mediaIndex = 0;
   let pushed = 0;
   let hudTimer = 0;
@@ -41,7 +55,7 @@
 
   function connect() {
     if (!key) {
-      showMessage('Add <code>?k=YOUR_ACCESS_CODE</code> to this URL.<br>The server prints the full link when it starts.');
+      showMessage('Open this app with your access code in the URL.<br>The server prints the full link when it starts.');
       return;
     }
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -63,20 +77,19 @@
       if (msg.type === 'frame') showFrame(msg);
       else if (msg.type === 'status') showStatus(msg);
     };
-    ws.onclose = (e) => {
+    ws.onclose = () => {
       ws = null;
-      if (e.code === 1006 && retry > 3 && !frame) {
-        showMessage('Can’t reach your server, or the access code is wrong.');
-      } else if (!frame) {
-        showMessage('Connecting…');
-      }
+      if (!frame) showMessage(retry > 3 ? 'Can’t reach your server, or the access code is wrong.' : 'Connecting…');
       const delay = Math.min(10000, 500 * 2 ** retry++);
       setTimeout(connect, delay);
     };
   }
 
   function send(type, extra = {}) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      flashHud('Not connected');
+      return;
+    }
     ws.send(JSON.stringify({ type, ...extra }));
     pending++;
     setBusy();
@@ -99,44 +112,44 @@
     } else if (msg.state === 'loading') {
       if (!frame) showMessage(msg.message || 'Loading…');
     } else if (msg.state === 'error') {
-      if (frame) flashHud(msg.message || 'Something went wrong');
+      if (frame) flashHud(msg.message || 'Something went wrong', 3500);
       else showMessage(msg.message || 'Something went wrong');
+      if (frame && typeof msg.depth === 'number') frame.depth = msg.depth;
     }
   }
 
-  function postHeight() {
-    return frame ? Math.round(frame.height * (SCREEN / frame.width)) : 0;
-  }
+  const ratio = () => (frame ? SCREEN / frame.width : 1);
+  const postHeight = () => (frame ? Math.round(frame.height * ratio()) : 0);
 
   function showFrame(f) {
     const samePost = frame && frame.id === f.id;
     frame = f;
     if (!samePost) offset = 0;
+    if (mode === 'select') exitSelect();
     offset = Math.min(offset, Math.max(0, postHeight() - SCREEN));
     postImg.src = f.image;
     applyOffset();
     message.hidden = true;
-    const bits = [f.feed === 'following' ? 'Following' : 'For you'];
-    if (f.depth > 0) bits.push('thread');
+    const bits = [f.where || (f.feed === 'following' ? 'Following' : 'For you')];
     if (f.liked) bits.push('♥');
     if (f.bookmarked) bits.push('saved');
-    if (f.media?.length) bits.push(`${f.media.length} image${f.media.length > 1 ? 's' : ''}`);
+    if (f.targets?.length > 1) bits.push('→ to explore');
     if (f.lightTheme) bits.push('tip: set X to “Lights out”');
     flashHud(bits.join(' · '));
   }
 
   function applyOffset() {
-    postImg.style.transform = `translateY(${-offset}px)`;
+    sheet.style.transform = `translateY(${-offset}px)`;
   }
 
-  function flashHud(text) {
+  function flashHud(text, ms = 1800) {
     hud.textContent = text;
     hud.classList.add('show');
     clearTimeout(hudTimer);
-    hudTimer = setTimeout(() => hud.classList.remove('show'), 1800);
+    hudTimer = setTimeout(() => hud.classList.remove('show'), ms);
   }
 
-  // ---- navigation ------------------------------------------------------------
+  // ---- browsing --------------------------------------------------------------
 
   function down() {
     const max = postHeight() - SCREEN;
@@ -157,41 +170,104 @@
     }
   }
 
-  function openThread() {
-    if (!frame) return;
-    if (pushed < MAX_HISTORY) {
-      history.pushState({ thread: ++pushed }, '');
-    }
-    send('open');
+  // Every "go somewhere" adds a history entry, so the glasses' system Back works too.
+  function pushLevel() {
+    if (pushed < MAX_HISTORY) history.pushState({ level: ++pushed }, '');
   }
 
   function goBack() {
-    if (!frame || frame.depth === 0) return;
+    if (!frame || !frame.depth) {
+      flashHud(frame?.where || 'Top level');
+      return;
+    }
     if (pushed > 0) history.back(); // popstate sends 'back'
     else send('back');
   }
 
-  // The glasses' system Back gesture calls history.back() when there is history.
   window.addEventListener('popstate', () => {
     pushed = Math.max(0, pushed - 1);
-    if (mode === 'menu') closeMenu();
-    if (mode === 'media') closeMedia();
+    closeOverlays();
     send('back');
   });
+
+  // ---- select mode -----------------------------------------------------------
+
+  function enterSelect() {
+    if (!frame?.targets?.length) {
+      flashHud('Nothing to open here');
+      return;
+    }
+    mode = 'select';
+    sel = 0;
+    document.body.classList.add('selecting');
+    renderSelection();
+  }
+
+  function exitSelect() {
+    mode = 'post';
+    document.body.classList.remove('selecting');
+    highlight.hidden = true;
+    targetLabel.hidden = true;
+  }
+
+  function renderSelection() {
+    const t = frame.targets[sel];
+    const r = ratio();
+    const [x, y, w, h] = t.rect.map((v) => v * r);
+    const pad = 4;
+    Object.assign(highlight.style, {
+      left: `${Math.max(0, x - pad)}px`,
+      top: `${Math.max(0, y - pad)}px`,
+      width: `${Math.min(SCREEN, w + pad * 2)}px`,
+      height: `${h + pad * 2}px`,
+    });
+    highlight.hidden = false;
+
+    // Keep the highlighted part on screen, above the label.
+    const visible = SCREEN - 80;
+    const max = Math.max(0, postHeight() - SCREEN);
+    if (y < offset + 10 || y + Math.min(h, visible) > offset + visible) {
+      offset = Math.min(max, Math.max(0, y - 40));
+      applyOffset();
+    }
+
+    const hint = { nav: 'open', media: 'view', link: 'opens on phone only' }[t.kind] || '';
+    targetLabel.innerHTML = '';
+    targetLabel.append(document.createTextNode(t.label));
+    const small = document.createElement('small');
+    small.textContent = `${hint} · ${sel + 1}/${frame.targets.length}`;
+    targetLabel.append(small);
+    targetLabel.hidden = false;
+  }
+
+  function moveSelection(d) {
+    const n = frame.targets.length;
+    sel = (sel + d + n) % n;
+    renderSelection();
+  }
+
+  function activateSelection() {
+    const t = frame.targets[sel];
+    if (t.kind === 'media') {
+      exitSelect();
+      openMedia(t.mediaIndex);
+    } else if (t.kind === 'link') {
+      flashHud(`${t.label.replace(/^Link: /, '')}: external sites can’t open on the glasses`, 3000);
+    } else {
+      exitSelect();
+      pushLevel();
+      send('activate', { t: t.t });
+    }
+  }
 
   // ---- menu ------------------------------------------------------------------
 
   function openMenu() {
-    if (!frame) {
-      send('refresh');
-      return;
-    }
     mode = 'menu';
-    $('btn-like').textContent = frame.liked ? 'Unlike' : 'Like';
-    $('btn-bookmark').textContent = frame.bookmarked ? 'Unsave' : 'Bookmark';
-    $('btn-media').hidden = !frame.media?.length;
-    $('btn-foryou').classList.toggle('active', frame.feed === 'for_you');
-    $('btn-following').classList.toggle('active', frame.feed === 'following');
+    $('btn-like').textContent = frame?.liked ? 'Unlike' : 'Like';
+    $('btn-bookmark').textContent = frame?.bookmarked ? 'Unsave' : 'Bookmark';
+    $('btn-foryou').classList.toggle('active', frame?.where === 'For you');
+    $('btn-following').classList.toggle('active', frame?.where === 'Following');
     menu.hidden = false;
     menu.querySelector('button:not([hidden])').focus();
   }
@@ -207,10 +283,17 @@
     if (!btn) return;
     const action = btn.dataset.action;
     closeMenu();
-    if (action === 'open') openThread();
-    else if (action === 'like' || action === 'bookmark' || action === 'refresh') send(action);
-    else if (action === 'feed') send('feed', { feed: btn.dataset.feed });
-    else if (action === 'media') openMedia();
+    if (action === 'like' || action === 'bookmark' || action === 'refresh') {
+      send(action);
+      if (action === 'refresh') pushed = 0;
+    } else if (action === 'feed') {
+      send('feed', { feed: btn.dataset.feed });
+    } else if (action === 'place') {
+      pushLevel();
+      send('place', { name: btn.dataset.place });
+    } else if (action === 'search') {
+      openSearch();
+    }
   });
 
   // Fallback focus movement for desktop browsers without spatial navigation.
@@ -218,16 +301,41 @@
     const buttons = [...menu.querySelectorAll('button:not([hidden])')];
     const i = buttons.indexOf(document.activeElement);
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[key];
-    const next = buttons[Math.min(buttons.length - 1, Math.max(0, (i < 0 ? 0 : i + step)))];
-    next?.focus();
+    buttons[Math.min(buttons.length - 1, Math.max(0, i < 0 ? 0 : i + step))]?.focus();
   }
+
+  // ---- search ----------------------------------------------------------------
+
+  function openSearch() {
+    mode = 'search';
+    searchInput.value = '';
+    search.hidden = false;
+    // Focus only highlights the field; selecting it opens the glasses' text composer.
+    searchInput.focus();
+  }
+
+  function closeSearch() {
+    mode = 'post';
+    search.hidden = true;
+    document.activeElement?.blur();
+  }
+
+  search.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = searchInput.value.trim();
+    closeSearch();
+    if (!q) return;
+    pushLevel();
+    send('search', { q });
+  });
+  $('search-cancel').addEventListener('click', closeSearch);
 
   // ---- image viewer ----------------------------------------------------------
 
-  function openMedia() {
+  function openMedia(index = 0) {
     if (!frame?.media?.length) return;
     mode = 'media';
-    mediaIndex = 0;
+    mediaIndex = Math.min(index, frame.media.length - 1);
     showMedia();
     media.hidden = false;
   }
@@ -243,48 +351,70 @@
     mediaImg.removeAttribute('src');
   }
 
+  function closeOverlays() {
+    if (mode === 'menu') closeMenu();
+    else if (mode === 'media') closeMedia();
+    else if (mode === 'search') closeSearch();
+    else if (mode === 'select') exitSelect();
+  }
+
   // ---- input -----------------------------------------------------------------
 
   document.addEventListener('keydown', (e) => {
-    if (e.repeat && e.key === 'Enter') return;
+    const k = e.key;
+
+    if (mode === 'search') {
+      if (k === 'Escape') {
+        e.preventDefault();
+        closeSearch();
+      }
+      return; // let the field, the composer and spatial navigation work normally
+    }
 
     if (mode === 'menu') {
-      if (e.key === 'Escape' || e.key === 'Backspace') {
+      if (k === 'Escape' || k === 'Backspace') {
         e.preventDefault();
         closeMenu();
-      } else if (e.key.startsWith('Arrow')) {
-        // The menu is a simple 2-column grid, so DOM order matches screen
-        // position. Moving focus ourselves behaves the same on the glasses
-        // and in desktop browsers that lack spatial navigation.
+      } else if (k.startsWith('Arrow')) {
+        // 2-column grid: DOM order matches screen position, so this behaves the
+        // same as spatial navigation on the glasses and works on desktop too.
         e.preventDefault();
-        moveMenuFocus(e.key);
+        moveMenuFocus(k);
       }
       return; // Enter activates the focused button natively.
     }
 
     if (mode === 'media') {
       e.preventDefault();
-      if (e.key === 'ArrowRight' && mediaIndex < frame.media.length - 1) {
+      if (k === 'ArrowRight' && mediaIndex < frame.media.length - 1) {
         mediaIndex++;
         showMedia();
-      } else if (e.key === 'ArrowLeft' && mediaIndex > 0) {
+      } else if (k === 'ArrowLeft' && mediaIndex > 0) {
         mediaIndex--;
         showMedia();
-      } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Backspace'].includes(e.key)) {
+      } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Backspace'].includes(k)) {
         closeMedia();
       }
       return;
     }
 
-    switch (e.key) {
+    if (mode === 'select') {
+      e.preventDefault();
+      if (k === 'ArrowDown') moveSelection(1);
+      else if (k === 'ArrowUp') moveSelection(-1);
+      else if (k === 'Enter' || k === 'ArrowRight') activateSelection();
+      else if (k === 'ArrowLeft' || k === 'Escape' || k === 'Backspace') exitSelect();
+      return;
+    }
+
+    switch (k) {
       case 'ArrowDown': e.preventDefault(); down(); break;
       case 'ArrowUp': e.preventDefault(); up(); break;
-      case 'ArrowRight': e.preventDefault(); openThread(); break;
+      case 'ArrowRight': e.preventDefault(); enterSelect(); break;
       case 'ArrowLeft': e.preventDefault(); goBack(); break;
       case 'Enter': e.preventDefault(); openMenu(); break;
       case 'Escape':
       case 'Backspace': e.preventDefault(); goBack(); break;
-      case 'r': send('refresh'); break;
     }
   });
 

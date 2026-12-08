@@ -50,11 +50,12 @@ X to **Settings › Accessibility, display and languages › Display ›
 Background: Lights out**. Pure black is transparent on the glasses, so a white
 theme shows up as a bright glowing rectangle.
 
-`npm run share` prints a URL like
-`https://something.trycloudflare.com/?k=ACCESS_CODE`. The `k` value is your
-access code: anyone who has the full URL can see your feed, so don't share it.
-The code is generated once and stored in `.access-code`, or you can set
-`ACCESS_CODE` in `.env`.
+`npm run share` prints a URL like `https://your-mac.tailnet.ts.net/x7Qp9aZk2mRt`
+(with [Tailscale](#a-permanent-url)) or `https://random-words.trycloudflare.com/x7Qp9aZk2mRt`
+(otherwise). The last part is your access code: anyone who has the full URL
+can see your feed, so don't share it. The code is generated once and stored
+in `.access-code`. To get a new one, delete that file, or set `ACCESS_CODE`
+in `.env`. The older `/?k=CODE` form still works.
 
 A Chrome window stays open while the server runs. That's the remote browser.
 It can sit behind other windows, but **don't minimize it**, because a
@@ -70,14 +71,30 @@ it's a real window.)
 
 ## Controls
 
+**Browsing**
+
 | Input (Neural Band / touchpad) | Action |
 |---|---|
 | Swipe **down** / **up** | Scroll a tall post, then go to the next / previous post |
-| Swipe **right** | Open the thread (the post plus its replies) |
-| Swipe **left**, or system Back | Go back to the feed |
-| **Pinch** (Enter) | Menu: Like, Bookmark, View images, For you / Following, Refresh |
+| Swipe **right** | **Select mode**: highlight the parts of this post you can open |
+| Swipe **left**, or system Back | Go back to where you were (same post, same place) |
+| **Pinch** (Enter) | Menu: Like, Bookmark, For you / Following, Explore, Search, Bookmarks, Notifications, Refresh |
 
-On a computer, the arrow keys and Enter do the same things.
+**Select mode** puts a glowing outline on one part of the post at a time and
+names it at the bottom of the screen:
+
+| Input | Action |
+|---|---|
+| Swipe **down** / **up** | Move the highlight: Open thread, @author, who reposted it, quoted post, Show more, @mentions and #hashtags, images, link card |
+| **Pinch** or swipe **right** | Open it: a thread, profile (opens on the bio, swipe down for their posts), hashtag, quoted post, or the full-screen image viewer |
+| Swipe **left** | Leave select mode |
+
+Everything you open stacks up, and Back unwinds one level at a time. Explore
+and Notifications work the same way as the feed: each trend, person or
+notification is one item, and you open it from select mode. Search opens the
+glasses' text composer, so you can dictate or write your search.
+
+On a computer, the arrow keys, Enter and Escape do the same things.
 
 ## Testing without glasses
 
@@ -88,14 +105,21 @@ On a computer, the arrow keys and Enter do the same things.
 
 ## A permanent URL
 
-Cloudflare quick tunnels get a new URL every run, so you'd have to re-add the
-app each time. For a fixed URL, use one of these:
+You add the URL to the glasses once, so it should stay the same.
 
-- **Tailscale Funnel:** `npm start`, then `tailscale funnel 3000`. Your URL is
-  `https://<machine>.<tailnet>.ts.net/?k=...`.
+- **Tailscale (recommended).** Install [Tailscale](https://tailscale.com/download),
+  log in, and turn on [Funnel](https://tailscale.com/kb/1223/funnel) for the
+  machine. `npm run share` detects it and uses
+  `https://<machine>.<tailnet>.ts.net/<code>`, which never changes. The Funnel
+  only runs while `npm run share` does, so your Mac isn't reachable from the
+  internet the rest of the time. For a shorter URL, rename the machine (for
+  example to `glass`) and pick a tailnet name in the Tailscale admin console:
+  `https://glass.your-tailnet.ts.net/<code>`.
+- **Cloudflare quick tunnel** (`TUNNEL=cloudflare npm run share`): no account
+  needed, but the URL changes every run.
 - **Cloudflare named tunnel:** if you have a domain on Cloudflare, follow
   [Create a locally-managed tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/create-local-tunnel/)
-  and point it at `http://localhost:3000`.
+  and point it at `http://localhost:3000`. Then run `npm start` instead of `share`.
 
 Either way, the server must be running on your computer whenever you use the
 glasses. Run it on an always-on machine, or keep your laptop awake (for
@@ -110,7 +134,9 @@ All settings are in `.env`; see [.env.example](.env.example).
 | Bigger / smaller text on the glasses | `VIEWPORT_WIDTH` and `SCALE` (keep width × scale = 600, e.g. `360` × `1.667`) |
 | Faster over mobile data | Lower `JPEG_QUALITY` |
 | Start on a List, Bookmarks or a profile | `START_URL=https://x.com/i/lists/123…` |
-| Hide or restyle parts of x.com | `VIEW_CSS` in [src/browser.js](src/browser.js) |
+| Hide or restyle parts of x.com | `VIEW_CSS` in [src/runtime.js](src/runtime.js) |
+| Change what select mode highlights | `targets()` in [src/runtime.js](src/runtime.js) |
+| Add menu destinations | `PLACES` in [src/browser.js](src/browser.js) and a button in [public/index.html](public/index.html) |
 | New gestures or menu items | [public/app.js](public/app.js) (client) and `ACTIONS` in [src/server.js](src/server.js) |
 | Debug what the remote browser is doing | Just watch the Chrome window |
 
@@ -118,10 +144,11 @@ All settings are in `.env`; see [.env.example](.env.example).
 
 ```
 src/config.js     settings from .env
-src/browser.js    Playwright Chrome: our CSS on x.com, post tracking, screenshots
+src/browser.js    Playwright Chrome: navigation, the back stack, screenshots
+src/runtime.js    runs inside x.com: our CSS, which items to step through, which parts can be opened
 src/server.js     static files + WebSocket (input in, frames out), access code check
 src/login.js      opens Chrome with the app profile so you can log in
-src/share.js      server + Cloudflare quick tunnel + QR code
+src/share.js      server + HTTPS tunnel (Tailscale Funnel or Cloudflare) + QR code
 public/           the glasses web app (600×600, arrow keys + Enter)
 scripts/          icon generator
 .mcp.json         Meta's Wearables docs MCP server, for AI coding tools
@@ -143,11 +170,13 @@ Web Apps docs for input, design and distribution.
 | "Could not load x.com … 403" | You set `HEADLESS=true`; x.com blocks headless Chrome. Set it back to `false` |
 | Posts are white and glaring | Set X's background to **Lights out** (see Quick start) |
 | Stuck on "Connecting…" | The server or tunnel is down, or the URL has an old tunnel address |
+| Tailscale URL doesn't load | Funnel isn't enabled for this machine: `npm run share` prints the link to enable it |
+| A link card says "external sites can't open" | The glasses only show x.com through this app; open the link on your phone |
 | "Can't reach your server, or the access code is wrong" | Check that `?k=` in the URL matches `.access-code` |
 | "Lost track of the post" | Pinch › Refresh. x.com changed the page under us |
 | Profile is "in use" | Quit the login Chrome window (or the server) before starting the other |
 | `npm run login` can't find Chrome | Set `CHROME_PATH` in `.env` to your Chrome executable |
-| Something broke after an x.com update | x.com's markup changes now and then; the selectors are at the top of [src/browser.js](src/browser.js) |
+| Something broke after an x.com update | x.com's markup changes now and then; the selectors are in [src/runtime.js](src/runtime.js) |
 
 ## Security notes
 

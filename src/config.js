@@ -26,7 +26,8 @@ function loadAccessCode() {
   } catch {
     /* first run */
   }
-  const code = crypto.randomBytes(18).toString('base64url');
+  // 12 characters (72 random bits): short enough to read, long enough not to guess.
+  const code = crypto.randomBytes(9).toString('base64url');
   fs.writeFileSync(file, code + '\n', { mode: 0o600 });
   return code;
 }

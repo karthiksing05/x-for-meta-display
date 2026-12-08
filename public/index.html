@@ -14,11 +14,15 @@
 </head>
 <body>
   <main id="stage" aria-live="polite">
-    <img id="post" alt="">
+    <div id="sheet">
+      <img id="post" alt="">
+      <div id="highlight" hidden></div>
+    </div>
   </main>
 
   <div id="message" class="center" hidden></div>
   <div id="hud" aria-hidden="true"></div>
+  <div id="target-label" hidden></div>
   <div id="busy" aria-hidden="true"></div>
 
   <section id="media" hidden>
@@ -27,15 +31,26 @@
   </section>
 
   <nav id="menu" hidden aria-label="Actions">
-    <button data-action="open">Open thread</button>
     <button data-action="like" id="btn-like">Like</button>
     <button data-action="bookmark" id="btn-bookmark">Bookmark</button>
-    <button data-action="media" id="btn-media">View images</button>
     <button data-action="feed" data-feed="for_you" id="btn-foryou">For you</button>
     <button data-action="feed" data-feed="following" id="btn-following">Following</button>
+    <button data-action="place" data-place="explore">Explore</button>
+    <button data-action="search">Search</button>
+    <button data-action="place" data-place="bookmarks">Bookmarks</button>
+    <button data-action="place" data-place="notifications">Notifications</button>
     <button data-action="refresh">Refresh</button>
     <button data-action="close">Close</button>
   </nav>
+
+  <form id="search" hidden>
+    <label for="search-input">Search x.com</label>
+    <input id="search-input" type="search" autocomplete="off" placeholder="Select, then speak or write">
+    <div class="row">
+      <button type="submit">Search</button>
+      <button type="button" id="search-cancel">Cancel</button>
+    </div>
+  </form>
 
   <script src="/app.js"></script>
 </body>

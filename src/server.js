@@ -20,7 +20,9 @@ const TYPES = {
 
 function serveStatic(req, res) {
   const { pathname } = new URL(req.url, 'http://local');
-  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  let rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  // Short URL form: https://host/<access-code> serves the app (the code is checked on the WebSocket).
+  if (/^[A-Za-z0-9_-]{6,}$/.test(rel) && !fs.existsSync(path.join(PUBLIC, rel))) rel = 'index.html';
   const file = path.resolve(PUBLIC, rel);
   if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.writeHead(404).end('Not found');
@@ -43,7 +45,9 @@ function codeMatches(given) {
 const ACTIONS = {
   next: (b) => b.step(1),
   prev: (b) => b.step(-1),
-  open: (b) => b.open(),
+  activate: (b, msg) => b.activate(msg.t),
+  search: (b, msg) => b.search(msg.q),
+  place: (b, msg) => b.place(msg.name),
   back: (b) => b.back(),
   like: (b) => b.toggle('like'),
   bookmark: (b) => b.toggle('bookmark'),
@@ -65,6 +69,7 @@ export async function startServer() {
 
   const server = http.createServer(serveStatic);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://local');
@@ -99,7 +104,7 @@ export async function startServer() {
   });
 
   await new Promise((resolve) => server.listen(config.port, resolve));
-  const localUrl = `http://localhost:${config.port}/?k=${config.accessCode}`;
+  const localUrl = `http://localhost:${config.port}/${config.accessCode}`;
   console.log(`Glasses app on ${localUrl}`);
 
   await browser.start();
